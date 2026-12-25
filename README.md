@@ -1,7 +1,6 @@
 # LeLo – Campus Borrowing & Lending Platform
 
 **Tagline:** *Need It? LeLo. Have It? DeDo!*
-
 ## Project Overview
 LeLo is a full-stack student-to-student borrowing and lending web application built for college campuses. It helps students discover, lend, and borrow useful academic and everyday items—such as scientific calculators, textbooks, lab gear, chargers, and stationery—safely and for free.
 
