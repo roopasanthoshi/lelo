@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400">
+  <rect width="600" height="400" fill="#242424" />
+  <rect x="235" y="120" width="130" height="100" rx="14" fill="none" stroke="#C6A66B" stroke-width="5" />
+  <circle cx="272" cy="154" r="10" fill="#E8D9B5" />
+  <path d="M248 206 L286 168 L314 194 L334 176 L354 206 Z" fill="#C6A66B" />
+  <text x="300" y="264" text-anchor="middle" font-family="system-ui, sans-serif" font-size="22" font-weight="600" fill="#E8D9B5">LeLo Item</text>
+  <text x="300" y="292" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" fill="#9E9E9E">No image uploaded</text>
+</svg>

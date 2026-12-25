@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+
+# Environment variables (contains secrets like DB password, App Password & JWT secret)
+.env
+backend/.env
+frontend/.env
+.env.*
+!.env.example
+!backend/.env.example
+!frontend/.env.example
+
+# Uploaded item images
+backend/uploads/*
+!backend/uploads/.gitkeep
+!backend/uploads/placeholder.svg
+
+# Build, dist & cache outputs
+dist/
+build/
+frontend/dist/
+frontend/build/
+.cache/
+*.log
+*.tmp
+
+# Keys & credentials
+*.pem
+*.key
+*.p12
+*.pfx
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
