@@ -22,8 +22,6 @@ College students frequently need short-term access to items like calculators, la
 - Prevent double-borrowing through atomic database updates and unique active-borrowing constraints.
 - Keep both owners and borrowers informed at every step via in-app notifications.
 
----
-
 ## Technology Stack
 - **Frontend:** React, Vite, React Router, Custom CSS (Light & Dark Themes)
 - **Backend:** Node.js, Express.js
