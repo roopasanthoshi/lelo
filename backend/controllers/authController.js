@@ -227,7 +227,7 @@ const getCurrentUser = async (req, res) => {
 };
 
 // POST /api/auth/forgot-password
-// Generates a random 6-digit OTP, stores its hash with a 5-minute expiry, and emails it via Gmail SMTP
+// Generates a random 6-digit OTP, stores its hash with a 5-minute expiry, and emails it via Brevo HTTPS API
 const forgotPassword = async (req, res) => {
   try {
     const cleanEmail = User.cleanAndValidateEmail(req.body?.email);
@@ -262,7 +262,7 @@ const forgotPassword = async (req, res) => {
         otp,
       });
       console.log(
-        `[Auth] Forgot password OTP email accepted by Gmail SMTP for: ${user.email}`
+        `[Auth] Forgot password OTP email accepted by Brevo API for: ${user.email}`
       );
     } catch (emailError) {
       clearResetOtp(user);

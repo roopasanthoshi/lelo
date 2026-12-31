@@ -90,10 +90,10 @@ const startServer = async () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
   });
 
-  // Verify Gmail SMTP configuration on startup (non-blocking; never logs secrets)
+  // Validate Brevo HTTPS API configuration on startup (non-blocking; never logs secrets)
   verifyEmailConnection().catch(() => {
     console.warn(
-      "[EmailService] Gmail SMTP is not ready yet. Password reset OTP emails will fail until EMAIL_USER and EMAIL_PASS are valid."
+      "[EmailService] Brevo API is not ready yet. Password reset OTP emails will fail until BREVO_API_KEY and EMAIL_FROM are valid."
     );
   });
 };
