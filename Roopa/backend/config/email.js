@@ -1,11 +1,6 @@
-const nodemailer = require("nodemailer");
-
-const GMAIL_SMTP_HOST = "smtp.gmail.com";
-const GMAIL_SMTP_PORT = 587;
-const GMAIL_SMTP_SECURE = false;
-
-let cachedTransporter = null;
-let cachedCredentialsKey = null;
+const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
+const REQUEST_TIMEOUT_MS = 15000;
+const BASIC_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // Escape basic HTML characters when rendering dynamic text (such as a student's name) in email HTML
 const escapeHtml = (value) =>
@@ -16,98 +11,108 @@ const escapeHtml = (value) =>
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 
-// Read and validate Gmail SMTP credentials from backend/.env
-const getEmailConfig = () => {
-  const user = String(process.env.EMAIL_USER || "").trim();
-  // Google App Passwords are 16 characters and are often copied with spaces between groups
-  const pass = String(process.env.EMAIL_PASS || "").replace(/\s+/g, "");
-  const from =
-    String(process.env.EMAIL_FROM || "").trim() || (user ? `LeLo <${user}>` : "");
+// Support either a plain email ("sender@example.com") or legacy "Name <sender@example.com>" format
+const parseSenderAddress = (rawValue) => {
+  const trimmed = String(rawValue || "").trim();
+  const angleMatch = trimmed.match(/^(.*?)<([^>]+)>$/);
+  if (angleMatch) {
+    return {
+      name: angleMatch[1].trim().replace(/^["']|["']$/g, ""),
+      email: angleMatch[2].trim(),
+    };
+  }
+  return { name: "", email: trimmed };
+};
 
-  if (!user || !pass) {
+// Strip accidental secret echoes and cap length before logging API error text
+const sanitizeErrorText = (value, secretToRedact) => {
+  let text = String(value || "").trim();
+  if (secretToRedact) {
+    text = text.split(secretToRedact).join("[REDACTED]");
+  }
+  if (text.length > 200) {
+    text = `${text.slice(0, 200)}...`;
+  }
+  return text;
+};
+
+// Read and validate Brevo HTTPS API configuration from environment variables
+const getEmailConfig = () => {
+  const apiKey = String(process.env.BREVO_API_KEY || "").trim();
+  const parsedFrom = parseSenderAddress(process.env.EMAIL_FROM);
+  const senderEmail = parsedFrom.email;
+  const senderName =
+    String(process.env.EMAIL_FROM_NAME || "").trim() ||
+    parsedFrom.name ||
+    "LeLo";
+
+  if (!apiKey) {
     const configError = new Error(
-      "Gmail SMTP is not configured. Set EMAIL_USER and EMAIL_PASS in backend/.env."
+      "Brevo email API is not configured. Set BREVO_API_KEY in your environment variables."
     );
     configError.code = "EMAIL_CONFIG_MISSING";
     throw configError;
   }
 
-  return { user, pass, from };
-};
-
-// Reuse a Nodemailer transporter for Gmail SMTP (recreated if credentials change)
-const getTransporter = () => {
-  const { user, pass, from } = getEmailConfig();
-  const credentialsKey = `${user}:${pass}`;
-
-  if (!cachedTransporter || cachedCredentialsKey !== credentialsKey) {
-    cachedTransporter = nodemailer.createTransport({
-      host: GMAIL_SMTP_HOST,
-      port: GMAIL_SMTP_PORT,
-      secure: GMAIL_SMTP_SECURE,
-      auth: {
-        user,
-        pass,
-      },
-    });
-    cachedCredentialsKey = credentialsKey;
-    console.log(
-      `[EmailService] Initialized Gmail SMTP transporter (host=${GMAIL_SMTP_HOST}, port=${GMAIL_SMTP_PORT}, secure=${GMAIL_SMTP_SECURE}, user=${user}, from="${from}", passConfigured=true)`
+  if (apiKey.startsWith("xsmtpsib-")) {
+    const keyTypeError = new Error(
+      "BREVO_API_KEY appears to be a Brevo SMTP key instead of a v3 API key. Generate an API key in Brevo (SMTP & API -> API Keys)."
     );
+    keyTypeError.code = "EMAIL_CONFIG_INVALID";
+    throw keyTypeError;
   }
 
-  return cachedTransporter;
+  if (!senderEmail || !BASIC_EMAIL_REGEX.test(senderEmail)) {
+    const fromError = new Error(
+      "EMAIL_FROM must be a valid sender email address verified in Brevo."
+    );
+    fromError.code = "EMAIL_CONFIG_MISSING";
+    throw fromError;
+  }
+
+  return { apiKey, senderEmail, senderName };
 };
 
-// Classify SMTP failures into safe, secret-free errors for backend logs
-const wrapSmtpError = (error) => {
+// Classify Brevo API and network failures into safe, secret-free errors
+const wrapEmailError = (error, secretToRedact) => {
   if (
     error?.code === "EMAIL_CONFIG_MISSING" ||
-    error?.code === "EMAIL_DELIVERY_FAILED" ||
-    error?.code === "EMAIL_AUTH_FAILED"
+    error?.code === "EMAIL_CONFIG_INVALID" ||
+    error?.code === "EMAIL_INVALID_PAYLOAD" ||
+    error?.code === "EMAIL_AUTH_FAILED" ||
+    error?.code === "EMAIL_DELIVERY_FAILED"
   ) {
     return error;
   }
 
-  const smtpCode = error?.code || "UNKNOWN";
-  const responseCode = error?.responseCode;
-  const isAuthError =
-    smtpCode === "EAUTH" || responseCode === 535 || responseCode === 534;
-
-  if (isAuthError) {
-    const authError = new Error(
-      `Gmail SMTP authentication failed (code=${smtpCode}, responseCode=${responseCode || "n/a"}). Verify EMAIL_USER and your Google App Password in EMAIL_PASS.`
-    );
-    authError.code = "EMAIL_AUTH_FAILED";
-    return authError;
-  }
-
+  const errorName = error?.name || "Error";
+  const errorCode = error?.code || error?.cause?.code || "UNKNOWN";
+  const safeMessage = sanitizeErrorText(error?.message, secretToRedact);
   const deliveryError = new Error(
-    `Gmail SMTP email delivery failed (code=${smtpCode}, responseCode=${responseCode || "n/a"}, command=${error?.command || "n/a"}).`
+    `Brevo API request failed (name=${errorName}, code=${errorCode}${safeMessage ? `, message="${safeMessage}"` : ""}).`
   );
   deliveryError.code = "EMAIL_DELIVERY_FAILED";
   return deliveryError;
 };
 
-// Verify Gmail SMTP connectivity and credentials without sending an email
+// Validate Brevo HTTPS API configuration without sending an email or opening SMTP sockets
 const verifyEmailConnection = async () => {
   try {
-    const transporter = getTransporter();
-    await transporter.verify();
+    const { senderEmail, senderName } = getEmailConfig();
     console.log(
-      `[EmailService] SMTP verify() PASSED (${GMAIL_SMTP_HOST}:${GMAIL_SMTP_PORT})`
+      `[EmailService] Brevo HTTPS API configuration ready (endpoint=${BREVO_API_URL}, sender="${senderName} <${senderEmail}>", apiKeyConfigured=true)`
     );
     return true;
   } catch (error) {
-    const safeError = wrapSmtpError(error);
+    const safeError = wrapEmailError(error);
     console.error(
-      `[EmailService] SMTP verify() FAILED (code=${safeError.code}): ${safeError.message}`
+      `[EmailService] Brevo configuration check FAILED (code=${safeError.code}): ${safeError.message}`
     );
     throw safeError;
   }
 };
 
-// Reusable helper to send an email via Gmail SMTP
+// Reusable helper to send an email via Brevo HTTPS Transactional Email API (port 443)
 const sendEmail = async ({ to, subject, text, html }) => {
   const cleanRecipient = String(to || "").trim().toLowerCase();
 
@@ -119,52 +124,79 @@ const sendEmail = async ({ to, subject, text, html }) => {
     throw invalidError;
   }
 
+  let apiKey = "";
+
   try {
-    const { from } = getEmailConfig();
-    const transporter = getTransporter();
+    const config = getEmailConfig();
+    apiKey = config.apiKey;
+
+    const payload = {
+      sender: {
+        name: config.senderName,
+        email: config.senderEmail,
+      },
+      to: [{ email: cleanRecipient }],
+      subject,
+    };
+
+    if (text) payload.textContent = text;
+    if (html) payload.htmlContent = html;
 
     console.log(
-      `[EmailService] Sending email via Gmail SMTP (to=${cleanRecipient}, subject="${subject}")`
+      `[EmailService] Sending email via Brevo HTTPS API (to=${cleanRecipient}, subject="${subject}")`
     );
 
-    const info = await transporter.sendMail({
-      from,
-      to: cleanRecipient,
-      subject,
-      text,
-      html,
+    const response = await fetch(BREVO_API_URL, {
+      method: "POST",
+      headers: {
+        "api-key": apiKey,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
-    const acceptedList = Array.isArray(info?.accepted)
-      ? info.accepted.map((addr) => String(addr).trim().toLowerCase())
-      : [];
-    const rejectedList = Array.isArray(info?.rejected)
-      ? info.rejected.map((addr) => String(addr).trim().toLowerCase())
-      : [];
-
-    const wasAccepted =
-      acceptedList.includes(cleanRecipient) && rejectedList.length === 0;
-
-    if (!wasAccepted) {
-      console.error(
-        `[EmailService] sendMail NOT accepted (to=${cleanRecipient}, accepted=${acceptedList.length}, rejected=${rejectedList.length}, response="${info?.response || "n/a"}")`
-      );
-      const rejectedError = new Error(
-        "Gmail SMTP server did not accept the recipient email address."
-      );
-      rejectedError.code = "EMAIL_DELIVERY_FAILED";
-      throw rejectedError;
+    const rawBody = await response.text();
+    let parsedBody = null;
+    if (rawBody) {
+      try {
+        parsedBody = JSON.parse(rawBody);
+      } catch {
+        parsedBody = null;
+      }
     }
 
+    if (!response.ok) {
+      const brevoCode = sanitizeErrorText(parsedBody?.code, apiKey);
+      const brevoMessage = sanitizeErrorText(
+        parsedBody?.message || rawBody,
+        apiKey
+      );
+      const isAuthError = response.status === 401 || response.status === 403;
+
+      const apiError = new Error(
+        `Brevo API returned HTTP ${response.status}${brevoCode ? ` (code=${brevoCode})` : ""}${brevoMessage ? `: ${brevoMessage}` : ""}`
+      );
+      apiError.code = isAuthError ? "EMAIL_AUTH_FAILED" : "EMAIL_DELIVERY_FAILED";
+      throw apiError;
+    }
+
+    const messageId = parsedBody?.messageId || null;
+
     console.log(
-      `[EmailService] sendMail ACCEPTED (to=${cleanRecipient}, messageId=${info.messageId || "n/a"}, response="${info.response || "n/a"}")`
+      `[EmailService] Brevo API ACCEPTED (to=${cleanRecipient}, status=${response.status}, messageId=${messageId || "n/a"})`
     );
 
-    return info;
+    return {
+      messageId,
+      accepted: [cleanRecipient],
+      rejected: [],
+    };
   } catch (error) {
-    const safeError = wrapSmtpError(error);
+    const safeError = wrapEmailError(error, apiKey);
     console.error(
-      `[EmailService] sendMail FAILED (to=${cleanRecipient}, code=${safeError.code}): ${safeError.message}`
+      `[EmailService] Brevo send FAILED (to=${cleanRecipient}, code=${safeError.code}): ${safeError.message}`
     );
     throw safeError;
   }
